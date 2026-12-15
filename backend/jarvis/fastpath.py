@@ -62,6 +62,9 @@ def handle(text: str) -> str | None:
     t = _norm(text)
     if not t or len(t) > MAX_LEN:
         return None
+    from . import study
+    if study.pending() and re.match(r"다음|이전|넘겨|스킵|그만|멈춰|정지|\d", t):
+        return None  # 퀴즈 중: "다음"은 다음 곡이 아니라 다음 문제
     try:
         return _route(t)
     except Exception:

@@ -46,6 +46,7 @@ async def broadcast(event: dict) -> None:
 
 CONVERSATION_TIMEOUT = 180  # 이 시간 안에 다시 부르면 이전 대화를 이어간다 (초)
 FOLLOW_UP_SECONDS = float(os.environ.get("JARVIS_FOLLOW_UP_SECONDS", "8"))  # 대답 후 계속 듣는 시간
+QUIZ_SECONDS = 25  # 퀴즈 답을 기다리는 시간
 
 # 대화 모드에서 이 말만 하면 Claude를 부르지 않고 대화를 마친다
 END_PHRASES = {
@@ -113,6 +114,9 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     filescan.register_tools()  # 다운로드 파일 백신 검사
     from . import docindex
     docindex.register_tools()  # 개인 자료 검색
+    from . import diary, study
+    diary.register_tools()  # 대화 일기
+    study.register_tools()  # 자료 요약·퀴즈
     fastpath.sleep_hook = routines.sleep_mode
     usage.notify_hooks[:] = [lambda t: emit("notice", text=t), telegram.notify]
     speaker = SpeakerVerifier()
@@ -133,7 +137,7 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
                 tts.chime_listen()
                 mic.flush()
                 emit("status", status="followup")
-                audio = mic.record_utterance(start_timeout=FOLLOW_UP_SECONDS)
+                audio = mic.record_utterance(start_timeout=QUIZ_SECONDS if study.pending() else FOLLOW_UP_SECONDS)
             else:
                 emit("status", status="listening")
                 score = mic.wait_for_wake(stop.is_set)
@@ -174,6 +178,7 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
             emit("transcript", text=text)
 
             if in_conversation and _is_end_phrase(text):
+                study.stop()
                 tts.speak("네, 필요하시면 다시 불러 주세요.", on_sentence=subtitle)
                 emit("subtitle", index=-1, text="")
                 in_conversation = False
@@ -193,7 +198,7 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
                 in_conversation = True
                 continue
 
-            if time.time() - last_talk > CONVERSATION_TIMEOUT:
+            if time.time() - last_talk > CONVERSATION_TIMEOUT and not study.pending():
                 session_id = None  # 오래 지났으면 새 대화
             emit("status", status="thinking")
             # 글자가 오는 대로 문장 단위로 바로 읽는다
@@ -298,6 +303,7 @@ async def widgets() -> None:
     cal_task = None
     last_scan = 0.0
     scan_task = None
+    last_diary = time.time() - 480  # 켜지고 2분 뒤, 이후 10분마다 (끝난 날의 요약이 없을 때만 일함)
     last_docker = 0.0
     docker_task = None
     last_doc = time.time() - 540  # 켜지고 1분 뒤 이어서 색인, 이후 10분마다 시각 확인 (03시)
@@ -421,6 +427,10 @@ async def widgets() -> None:
                 from . import docindex
                 asyncio.create_task(asyncio.to_thread(docindex.tick, not doc_started))
                 doc_started = True
+            if now - last_diary >= 600:
+                last_diary = now
+                from . import diary
+                asyncio.create_task(asyncio.to_thread(diary.tick))
             if now - last_docker >= 60 and (docker_task is None or docker_task.done()):  # Docker 감시 (켜져 있을 때만)
                 last_docker = now
                 from . import dockerwatch
