@@ -6,6 +6,7 @@ import TaskStage from "./hud/TaskStage";
 import DiskStage from "./hud/DiskStage";
 import SecurityStage from "./hud/SecurityStage";
 import TimerStage from "./hud/TimerStage";
+import StudioStage from "./hud/StudioStage";
 import Reactor, { STATUS_KO } from "./hud/Reactor";
 import {
   ClockPanel, Dock, LogPanel, ProcessPanel, SystemPanel, TodayPanel, TopRuler, WeatherPanel, useClock,
@@ -89,6 +90,7 @@ export default function Home() {
           {stage === "timer" && <TimerStage timers={j.timers} fired={j.fired} />}
           {stage === "disk" && <DiskStage events={j.diskEvents} question={j.question} />}
           {stage === "security" && <SecurityStage events={j.secEvents} question={j.question} />}
+          {stage === "studio" && j.studio && <StudioStage data={j.studio} />}
           {stage !== "reactor" && (
             <div className="mini-reactor">
               <Reactor status={j.status} audio={j.audio} size={92} compact />

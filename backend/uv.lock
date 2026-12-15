@@ -1206,10 +1206,12 @@ dependencies = [
     { name = "pymupdf" },
     { name = "pypdf" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "sherpa-onnx" },
     { name = "sounddevice" },
     { name = "spotipy" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
 ]
 
 [package.metadata]
@@ -1231,10 +1233,12 @@ requires-dist = [
     { name = "pymupdf", specifier = ">=2.2" },
     { name = "pypdf", specifier = ">=7.3.1" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "sherpa-onnx", specifier = ">=2.0.4" },
     { name = "sounddevice", specifier = ">=0.5.6" },
     { name = "spotipy", specifier = ">=2.26.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 
 [[package]]

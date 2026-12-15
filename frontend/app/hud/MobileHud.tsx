@@ -8,6 +8,7 @@ import TaskStage from "./TaskStage";
 import DiskStage from "./DiskStage";
 import SecurityStage from "./SecurityStage";
 import TimerStage from "./TimerStage";
+import StudioStage from "./StudioStage";
 import Reactor from "./Reactor";
 import type { useJarvis } from "./useJarvis";
 import { usePushToTalk, type PttState } from "./usePushToTalk";
@@ -121,6 +122,7 @@ export default function MobileHud({ j, now, stage }: { j: J; now: Date | null; s
         {stage === "task" && <div className="m-fit"><TaskStage today={j.today} events={j.taskEvents} question={j.question} /></div>}
         {stage === "timer" && <div className="m-fit"><TimerStage timers={j.timers} fired={j.fired} /></div>}
         {stage === "disk" && <div className="m-fit"><DiskStage events={j.diskEvents} question={j.question} /></div>}
+        {stage === "studio" && j.studio && <StudioStage data={j.studio} />}
         {stage === "security" && <div className="m-fit"><SecurityStage events={j.secEvents} question={j.question} /></div>}
         {stage !== "reactor" && (
           <div className="m-mini"><Reactor status={reactorStatus} audio={j.audio} size={56} compact /></div>

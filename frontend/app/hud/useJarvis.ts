@@ -29,7 +29,12 @@ export type Timers = {
   timers: TimerItem[];
   stopwatch: { running: boolean; started: number; elapsed: number; laps: number[] };
 };
-export type SceneKind = "map" | "task" | "timer" | "disk" | "security";
+export type SceneKind = "map" | "task" | "timer" | "disk" | "security" | "studio";
+export type Studio = {
+  name: string; summary: string; status: string; status_ko: string; image: string; caption: string; url: string;
+  stages: { key: string; label: string; state: "done" | "active" | "todo" }[];
+  qa: { passed: number; failed: number; untested: number } | null;
+};
 
 // Claude 도구 이름 → 화면에 보일 진행 단계 이름 / 하단 모듈
 const TOOL_INFO: Record<string, [string, string]> = {
@@ -71,6 +76,14 @@ const TOOL_INFO: Record<string, [string, string]> = {
   system_status: ["시스템 진단", "system"],
   jarvis_selfcheck: ["자비스 자가 점검", "system"],
   doc_search: ["내 자료 검색", "system"],
+  project_start: ["프로젝트 접수", "tasks"],
+  project_status: ["프로젝트 현황", "tasks"],
+  project_approve: ["단계 승인", "tasks"],
+  project_revise: ["수정 요청 전달", "tasks"],
+  project_show: ["산출물 표시", "tasks"],
+  project_deploy: ["배포 준비", "system"],
+  project_rollback: ["배포 되돌리기 준비", "system"],
+  project_control: ["프로젝트 제어", "tasks"],
   dev_projects: ["프로젝트 찾기", "system"],
   dev_start: ["개발 작업 시작", "system"],
   dev_status: ["개발 작업 확인", "system"],
@@ -146,6 +159,7 @@ export function useJarvis() {
   const [taskEvents, setTaskEvents] = useState<MapEvent[]>([]);
   const [diskEvents, setDiskEvents] = useState<MapEvent[]>([]);
   const [secEvents, setSecEvents] = useState<MapEvent[]>([]); // 새 질문에도 유지 (정리 확인 "응" 뒤에도 결과를 보여 주려고)
+  const [studio, setStudio] = useState<Studio | null>(null); // 프로젝트 공정 현황판
   const [scene, setScene] = useState<{ kind: SceneKind; ts: number } | null>(null); // 지금 보여 줄 작업 화면
   const [today, setToday] = useState<Today | null>(null);
   const [presence, setPresence] = useState<{ state: string; since?: string } | null>(null);
@@ -229,6 +243,10 @@ export function useJarvis() {
             // 점검 중이거나 위험 경보면 보안 화면으로 (낮은 경보는 기록만)
             if (ev.kind !== "event" || ev.event?.severity === "high") setScene({ kind: "security", ts: Date.now() });
             if (ev.kind === "event" && ev.event?.severity === "high") setNotice(`보안 경보 · ${ev.event.title}`);
+            break;
+          case "studio":
+            setStudio(ev);
+            setScene({ kind: "studio", ts: Date.now() });
             break;
           case "today":
             setToday(ev);
@@ -322,7 +340,7 @@ export function useJarvis() {
   return {
     status, question, subtitle, notice, steps, modules, log,
     mapEvents, taskEvents, diskEvents, secEvents, scene, today, timers, fired, place,
-    music, system, weather, audio, audioTs, presence,
+    music, system, weather, audio, audioTs, presence, studio,
   };
 }
 

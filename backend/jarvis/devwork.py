@@ -97,7 +97,11 @@ def jobs() -> list[dict]:
 def current(jid: str = "") -> dict | None:
     if jid:
         return load(jid) if re.fullmatch(r"d\d+", jid) else None
-    return next(iter(jobs()), None)
+    return next((j for j in jobs() if not j.get("studio")), None)
+
+
+def busy() -> dict | None:
+    return next((x for x in jobs() if x["status"] in ("running", "stopping")), None)
 
 
 # ── 프로젝트 찾기 ───────────────────────────────────────────────
@@ -181,6 +185,18 @@ def _source_files(src: Path, git: bool) -> list[str]:
     return out
 
 
+def init_repo(jid: str) -> None:
+    """작업 폴더의 지금 상태를 기준(base)으로 잡는다."""
+    g = ROOT / jid / "git"
+    subprocess.run(["git", "init", "-q", "--bare", str(g)], check=True, capture_output=True, env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"})
+    _jobgit(jid, "config", "core.bare", "false")
+    (g / "info").mkdir(exist_ok=True)
+    (g / "info" / "exclude").write_text("\n".join(sorted(SKIP_DIRS)) + "\n.studio\n.DS_Store\n.env\n.env.*\n!.env.example\n*.egg-info\n")
+    _jobgit(jid, "add", "-A", "-f", "--", ".")  # 처음엔 복사한 그대로 (.gitignore 무시)
+    _jobgit(jid, "commit", "-q", "--allow-empty", "-m", "base")
+    _jobgit(jid, "tag", "base")
+
+
 def do_copy(jid: str) -> dict:
     j = load(jid)
     src, dst = Path(j["source"]), ROOT / jid / "work"
@@ -220,14 +236,7 @@ def do_copy(jid: str) -> dict:
         n += 1
     if not n:
         raise RuntimeError("복사할 파일이 없어요.")
-    g = ROOT / jid / "git"
-    subprocess.run(["git", "init", "-q", "--bare", str(g)], check=True, capture_output=True, env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"})
-    _jobgit(jid, "config", "core.bare", "false")
-    (g / "info").mkdir(exist_ok=True)
-    (g / "info" / "exclude").write_text("\n".join(sorted(SKIP_DIRS)) + "\n.DS_Store\n.env\n.env.*\n!.env.example\n*.egg-info\n")
-    _jobgit(jid, "add", "-A", "-f", "--", ".")  # 처음엔 복사한 그대로 (.gitignore 무시)
-    _jobgit(jid, "commit", "-q", "--allow-empty", "-m", "base")
-    _jobgit(jid, "tag", "base")
+    init_repo(jid)
     return {"files": n, "secret_skipped": secret[:50], "big_skipped": big[:20]}
 
 
@@ -325,7 +334,11 @@ def do_push(jid: str) -> dict:
 
 
 def _helper(cmd: str, jid: str) -> dict:
-    p = subprocess.run([sys.executable, "-m", "jarvis.devwork", cmd, jid], cwd=str(DATA_DIR.parent), capture_output=True, text=True, timeout=1200)
+    return _helper_mod("jarvis.devwork", cmd, jid)
+
+
+def _helper_mod(mod: str, *args: str) -> dict:
+    p = subprocess.run([sys.executable, "-m", mod, *args], cwd=str(DATA_DIR.parent), capture_output=True, text=True, timeout=1200)
     try:
         r = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -370,88 +383,111 @@ def _over(limits: dict) -> str:
     return ""
 
 
-def _run(jid: str, instruction: str, first: bool) -> None:
+def run_agent(jid: str, instruction: str, system: str, model: str, session: str = "", budget: str = BUDGET_USD,
+              logname: str = "log.jsonl", timeout: float = TIMEOUT) -> dict:
+    """격리된 작업 폴더에서 Claude Code 를 한 번 돌린다. {ok, text, session, cost, why}.
+    why: 끝까지 못 간 이유 ("stopped" 사용자, "quota" 사용량, "timeout", 그 밖은 오류 글)."""
     from . import claude_cli, usage
+    (ROOT / jid / "settings.json").write_text(json.dumps(_settings(jid)))
+    (ROOT / jid / "cache").mkdir(exist_ok=True)
+    cmd = [claude_cli.find_claude() or "claude", "-p", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config",
+           "--permission-mode", "dontAsk", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--settings", str(ROOT / jid / "settings.json"),
+           "--model", model, "--max-budget-usd", budget, "--append-system-prompt", system]
+    if session:
+        cmd += ["--resume", session]
+    if os.path.exists("/usr/bin/caffeinate"):
+        cmd = ["/usr/bin/caffeinate", "-i", *cmd]  # 작업 중 잠들지 않게
+    result, quota, last = {}, "", ""
+    with (ROOT / jid / logname).open("a") as logf:
+        p = subprocess.Popen(cmd, cwd=ROOT / jid / "work", env=_env(jid), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", start_new_session=True)
+        _procs[jid] = p
+        with _lock:
+            j = load(jid)
+            j["pid"] = p.pid
+            save(j)
+            if j["status"] == "stopping":
+                threading.Thread(target=_kill, args=(p,), daemon=True).start()
+        expired = threading.Event()
+        dog = threading.Timer(timeout, lambda: (expired.set(), _kill(p)))
+        dog.daemon = True
+        dog.start()
+        try:
+            p.stdin.write(instruction)
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        for line in p.stdout:
+            logf.write(line)
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                last = line.strip()[:300] or last
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "rate_limit_event":
+                usage.update(ev.get("rate_limit_info") or {})
+                if not quota and (quota := _over(STOP_AT)):
+                    _kill(p)
+            elif ev.get("type") == "assistant":
+                for c in (ev.get("message") or {}).get("content") or []:
+                    if c.get("type") == "tool_use":
+                        x = c.get("input") or {}
+                        with _lock:
+                            j = load(jid)
+                            j["steps"] = j.get("steps", 0) + 1
+                            j["doing"] = f"{c['name']}: {str(x.get('description') or x.get('file_path') or x.get('pattern') or x.get('command') or '')[-100:]}"
+                            save(j)
+            elif ev.get("type") == "result":
+                result = ev
+        p.wait()
+        dog.cancel()
+    _procs.pop(jid, None)
+    if result:
+        usage.record_call(result, model, "dev")
+    text = str(result.get("result") or "").strip()
+    out = {"ok": False, "text": text, "session": result.get("session_id") or session, "cost": result.get("total_cost_usd") or 0, "why": "", "quota": quota}
+    if load(jid)["status"] == "stopping":
+        out["why"] = "stopped"
+    elif quota:
+        out["why"] = "quota"
+    elif expired.is_set():
+        out["why"] = "timeout"
+    elif not result or result.get("is_error"):
+        out["why"] = (text or last or str(result.get("subtype") or "알 수 없는 오류"))[:300]
+        if "limit" in out["why"].lower() and "budget" not in out["why"].lower():
+            usage.mark_limited(out["why"])
+            out.update(why="quota", quota=out["why"])
+    else:
+        out["ok"] = True
+    return out
+
+
+def _run(jid: str, instruction: str, first: bool) -> None:
     j = load(jid)
     try:
         if first:
-            j.update(_helper("copy", jid))
-            save(j)
-        if j["status"] == "stopping":
-            raise InterruptedError
-        (ROOT / jid / "settings.json").write_text(json.dumps(_settings(jid)))
-        (ROOT / jid / "cache").mkdir(exist_ok=True)
-        cmd = [claude_cli.find_claude() or "claude", "-p", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config",
-               "--permission-mode", "dontAsk", "--tools", "Read,Edit,Write,Glob,Grep,Bash", "--settings", str(ROOT / jid / "settings.json"),
-               "--model", j["model"], "--max-budget-usd", BUDGET_USD, "--append-system-prompt", PROMPT]
-        if j.get("session"):
-            cmd += ["--resume", j["session"]]
-        if os.path.exists("/usr/bin/caffeinate"):
-            cmd = ["/usr/bin/caffeinate", "-i", *cmd]  # 작업 중 잠들지 않게
-        if first and (j["secret_skipped"] or j["big_skipped"]):
-            instruction += "\n\n[복사하지 않은 파일: " + ", ".join(j["secret_skipped"][:15] + j["big_skipped"][:5]) + "]"
-        with (ROOT / jid / "log.jsonl").open("a") as logf:
-            p = subprocess.Popen(cmd, cwd=ROOT / jid / "work", env=_env(jid), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", start_new_session=True)
-            _procs[jid] = p
+            r = _helper("copy", jid)
             with _lock:
                 j = load(jid)
-                j["pid"] = p.pid
+                j.update(r)
                 save(j)
-            dog = threading.Timer(TIMEOUT, _kill, (p,))
-            dog.daemon = True
-            dog.start()
-            p.stdin.write(instruction)
-            p.stdin.close()
-            result, stopped, last = {}, "", ""
-            for line in p.stdout:
-                logf.write(line)
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    last = line.strip()[:300] or last
-                    continue
-                if not isinstance(ev, dict):
-                    continue
-                if ev.get("type") == "rate_limit_event":
-                    usage.update(ev.get("rate_limit_info") or {})
-                    if why := _over(STOP_AT):
-                        stopped = why
-                        _kill(p)
-                elif ev.get("type") == "assistant":
-                    for c in (ev.get("message") or {}).get("content") or []:
-                        if c.get("type") == "tool_use":
-                            x = c.get("input") or {}
-                            with _lock:
-                                j = load(jid)
-                                j["steps"] = j.get("steps", 0) + 1
-                                j["doing"] = f"{c['name']}: {str(x.get('description') or x.get('file_path') or x.get('pattern') or x.get('command') or '')[-100:]}"
-                                save(j)
-                elif ev.get("type") == "result":
-                    result = ev
-            p.wait()
-            timed_out = not dog.is_alive() and not result
-            dog.cancel()
-        j = load(jid)
-        if result:
-            usage.record_call(result, j["model"], "dev")
-            j["cost"] = round(j.get("cost", 0) + (result.get("total_cost_usd") or 0), 3)
-            j["session"] = result.get("session_id") or j.get("session")
-        j.update(collect(jid))
-        text = str(result.get("result") or "").strip()
+            if j["secret_skipped"] or j["big_skipped"]:
+                instruction += "\n\n[복사하지 않은 파일: " + ", ".join(j["secret_skipped"][:15] + j["big_skipped"][:5]) + "]"
         if j["status"] == "stopping":
-            j.update(status="stopped", summary="말씀하신 대로 멈췄어요.")
-        elif stopped:
-            j.update(status="stopped", summary=f"사용량을 아끼려고 중간에 멈췄어요. {stopped}")
-        elif timed_out:
-            j.update(status="failed", summary="40분이 지나도 끝나지 않아서 멈췄어요.")
-        elif not result or result.get("is_error"):
-            why = text or last or str(result.get("subtype") or "")
-            if "limit" in why.lower() and "budget" not in why.lower():
-                usage.mark_limited(why)
-            j.update(status="failed", summary=f"작업을 끝내지 못했어요. {why[:200]}")
+            raise InterruptedError
+        r = run_agent(jid, instruction, PROMPT, j["model"], j.get("session", ""))
+        j = load(jid)
+        j["cost"] = round(j.get("cost", 0) + r["cost"], 3)
+        j["session"] = r["session"]
+        j.update(collect(jid))
+        if r["ok"]:
+            j.update(status="done", summary=r["text"][:1500])
+        elif r["why"] in ("stopped", "quota"):
+            j.update(status="stopped", summary="말씀하신 대로 멈췄어요." if r["why"] == "stopped" else f"사용량을 아끼려고 중간에 멈췄어요. {r['quota'][:150]}")
         else:
-            j.update(status="done", summary=text[:1500])
+            j.update(status="failed", summary="40분이 지나도 끝나지 않아서 멈췄어요." if r["why"] == "timeout" else f"작업을 끝내지 못했어요. {r['why'][:200]}")
     except InterruptedError:
         j = load(jid)
         j.update(status="stopped", summary="말씀하신 대로 멈췄어요.")
@@ -459,8 +495,6 @@ def _run(jid: str, instruction: str, first: bool) -> None:
         log.exception("dev job failed")
         j = load(jid)
         j.update(status="failed", summary=f"작업을 하지 못했어요. {str(e)[:250]}")
-    finally:
-        _procs.pop(jid, None)
     j.update(finished=time.time(), pid=0, doing="")
     save(j)
     log.info("dev job %s %s: %d files, $%s", jid, j["status"], len(j.get("changed", [])), j.get("cost"))
@@ -521,8 +555,7 @@ def start(project: str, task: str, strong: bool = False) -> dict | str:
             {"not_found": project, "recent_projects": [f"{x['name']} ({_short(x['path'])})" for x in projects()[:40]],
              "hint": "한글로 부른 영어 이름일 수 있어요. 목록에 분명히 맞는 게 있으면 그 경로로 다시 부르고, 아니면 물어보세요."}
     with _lock:
-        run = next((x for x in jobs() if x["status"] in ("running", "stopping")), None)
-        if run:
+        if run := busy():
             return f"지금 '{run['project']}' 작업 중이에요. 한 번에 하나씩만 해요."
         jid = f"d{int(time.time())}"
         (ROOT / jid / "work").mkdir(parents=True)
@@ -541,7 +574,7 @@ def more(jid: str, instruction: str) -> dict | str:
         j = current(jid)
         if not j:
             return "그런 작업이 없어요."
-        if any(x["status"] in ("running", "stopping") for x in jobs()):
+        if busy():
             return "다른 작업이 진행 중이에요."
         if why := _over(START_MAX):
             return why
@@ -557,7 +590,7 @@ def more(jid: str, instruction: str) -> dict | str:
 
 def stop(jid: str = "") -> str:
     with _lock:
-        j = next((x for x in jobs() if x["status"] == "running" and (not jid or x["id"] == jid)), None)
+        j = next((x for x in jobs() if x["status"] == "running" and (x["id"] == jid if jid else not x.get("studio"))), None)
         if not j:
             return "진행 중인 작업이 없어요."
         j["status"] = "stopping"
@@ -603,6 +636,8 @@ def startup() -> None:
     """서버가 다시 켜졌을 때: 중단된 작업 정리, 오래된 복사본 지우기."""
     import psutil
     for j in jobs():
+        if j.get("studio"):
+            continue  # 프로젝트는 studio.startup 이 이어 간다
         if j["status"] in ("running", "stopping"):
             try:  # 서버와 함께 안 꺼진 작업 프로세스: 작업 폴더에서 도는 것만
                 p = psutil.Process(j.get("pid") or -1)
@@ -653,7 +688,7 @@ def register_tools() -> None:
 
     @mcp.tool()
     def dev_start(project: str, task: str, strong: bool = False) -> dict | str:
-        """Delegate a coding task or a question about a codebase to Claude Code ("자비스, 길드매니저 로그인 버그 고쳐 줘"). Runs in the
+        """Answer a question about a codebase, or do a quick one-off fix ONLY when the owner explicitly wants to skip the process (otherwise project_start). Runs in the
         background in an isolated copy; the original is untouched until dev_apply. project: name or path from dev_projects.
         task: the full request in Korean with every detail the owner gave (symptom, file, expected behavior). strong=true only if the owner
         asks for the best model. Ask one short question first if the task is too vague to act on. Uses a lot of Claude quota."""

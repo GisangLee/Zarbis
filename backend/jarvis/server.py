@@ -114,9 +114,10 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     filescan.register_tools()  # 다운로드 파일 백신 검사
     from . import docindex
     docindex.register_tools()  # 개인 자료 검색
-    from . import devwork, diary, manuals, market, study
+    from . import devwork, diary, manuals, market, studio, study
     devwork.register_tools()  # 개발 작업 맡기기
-    threading.Thread(target=devwork.startup, daemon=True).start()
+    studio.register_tools()  # 프로젝트 공정 (기획~운영 배포)
+    threading.Thread(target=lambda: (devwork.startup(), studio.startup()), daemon=True).start()
     market.register_tools()  # 환율·주식
     manuals.register_tools()  # 가전 설명서
     diary.register_tools()  # 대화 일기
@@ -308,6 +309,8 @@ async def widgets() -> None:
     last_scan = 0.0
     scan_task = None
     last_diary = time.time() - 480  # 켜지고 2분 뒤, 이후 10분마다 (끝난 날의 요약이 없을 때만 일함)
+    last_studio = time.time() - 30  # 켜지고 30초 뒤부터 1분마다
+    studio_task = None
     last_market = 0.0
     market_task = None
     last_docker = 0.0
@@ -437,6 +440,10 @@ async def widgets() -> None:
                 last_diary = now
                 from . import diary
                 asyncio.create_task(asyncio.to_thread(diary.tick))
+            if now - last_studio >= 60 and (studio_task is None or studio_task.done()):  # 프로젝트 공정 이어 가기
+                last_studio = now
+                from . import studio
+                studio_task = asyncio.create_task(asyncio.to_thread(studio.tick))
             if now - last_market >= 60 and (market_task is None or market_task.done()):  # 시세 알림 (걸어 둔 게 있을 때만)
                 last_market = now
                 from . import market

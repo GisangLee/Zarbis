@@ -84,6 +84,22 @@ def send(text: str, chat_id: int | None = None) -> bool:
         return False
 
 
+def send_file(path: str | Path, caption: str = "", photo: bool = False) -> bool:
+    """주인에게 파일이나 그림 보내기 (50MB 까지)."""
+    chat, p = owner_id(), Path(path)
+    if not enabled() or not chat or not p.is_file() or p.stat().st_size > 49_000_000:
+        return False
+    kind = "photo" if photo else "document"
+    try:
+        with p.open("rb") as f:
+            r = httpx.post(f"https://api.telegram.org/bot{_token()}/send{kind.capitalize()}", data={"chat_id": chat, "caption": caption[:1000]},
+                           files={kind: (p.name, f)}, timeout=120)
+        return bool(r.json().get("ok"))
+    except Exception as e:
+        log.warning("send file failed: %s", type(e).__name__)  # 오류 글에 주소(토큰)가 들어갈 수 있어 종류만
+        return False
+
+
 def notify(text: str) -> None:
     """자비스의 자동 알림 (앞에 표시를 붙여 구분)."""
     send("🔔 " + text)

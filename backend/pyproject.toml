@@ -21,8 +21,10 @@ dependencies = [
     "pymupdf>=2.2",
     "pypdf>=7.3.1",
     "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
     "sherpa-onnx>=2.0.4",
     "sounddevice>=0.5.6",
     "spotipy>=2.26.0",
     "uvicorn[standard]>=0.56.0",
+    "websockets>=17.4",
 ]
