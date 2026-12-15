@@ -114,7 +114,9 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     filescan.register_tools()  # 다운로드 파일 백신 검사
     from . import docindex
     docindex.register_tools()  # 개인 자료 검색
-    from . import diary, manuals, market, study
+    from . import devwork, diary, manuals, market, study
+    devwork.register_tools()  # 개발 작업 맡기기
+    threading.Thread(target=devwork.startup, daemon=True).start()
     market.register_tools()  # 환율·주식
     manuals.register_tools()  # 가전 설명서
     diary.register_tools()  # 대화 일기
