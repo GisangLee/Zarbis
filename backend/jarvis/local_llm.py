@@ -30,7 +30,7 @@ SAFE_TOOLS = {
     "spotify_play", "spotify_control", "spotify_now_playing", "spotify_volume", "media_control",
     "set_timer", "set_alarm", "list_timers", "cancel_timer", "stopwatch", "set_volume", "get_volume",
     "memory_save", "notes_add", "notes_search", "notes_read",
-    "jarvis_schedule", "system_status", "home_presence", "daily_routine", "open_app", "open_folder",
+    "jarvis_schedule", "system_status", "home_presence", "daily_routine", "open_app", "open_folder", "market_quote",
 }
 
 SYSTEM = """너는 자비스(JARVIS), 주인의 개인 음성 비서야. 지금은 예비 두뇌로 답하고 있어.

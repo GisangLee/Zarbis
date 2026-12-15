@@ -147,6 +147,10 @@ def morning_text() -> str:
         n = _safe(_unread, 0)
         if n:
             s.append(f"어제부터 온 안 읽은 메일이 {n}통 있어요.")
+    from . import market
+    line = _safe(market.morning_line, "")
+    if line:
+        s.append(line)
     from . import study
     line = _safe(study.morning_line, "")
     if line:

@@ -114,7 +114,9 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     filescan.register_tools()  # 다운로드 파일 백신 검사
     from . import docindex
     docindex.register_tools()  # 개인 자료 검색
-    from . import diary, study
+    from . import diary, manuals, market, study
+    market.register_tools()  # 환율·주식
+    manuals.register_tools()  # 가전 설명서
     diary.register_tools()  # 대화 일기
     study.register_tools()  # 자료 요약·퀴즈
     fastpath.sleep_hook = routines.sleep_mode
@@ -304,6 +306,8 @@ async def widgets() -> None:
     last_scan = 0.0
     scan_task = None
     last_diary = time.time() - 480  # 켜지고 2분 뒤, 이후 10분마다 (끝난 날의 요약이 없을 때만 일함)
+    last_market = 0.0
+    market_task = None
     last_docker = 0.0
     docker_task = None
     last_doc = time.time() - 540  # 켜지고 1분 뒤 이어서 색인, 이후 10분마다 시각 확인 (03시)
@@ -431,6 +435,10 @@ async def widgets() -> None:
                 last_diary = now
                 from . import diary
                 asyncio.create_task(asyncio.to_thread(diary.tick))
+            if now - last_market >= 60 and (market_task is None or market_task.done()):  # 시세 알림 (걸어 둔 게 있을 때만)
+                last_market = now
+                from . import market
+                market_task = asyncio.create_task(asyncio.to_thread(market.tick))
             if now - last_docker >= 60 and (docker_task is None or docker_task.done()):  # Docker 감시 (켜져 있을 때만)
                 last_docker = now
                 from . import dockerwatch
