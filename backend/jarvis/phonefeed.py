@@ -17,7 +17,7 @@ import re
 import threading
 import time
 
-from . import local_llm, mailbrain, notify
+from . import local_llm, loginwatch, mailbrain, notify
 from .config import DATA_DIR
 
 log = logging.getLogger("jarvis.phonefeed")
@@ -158,6 +158,7 @@ def _handle_sms(rows) -> int:
     for sid, _addr, ts, body in rows:
         if OTP.search(body):
             continue  # 인증번호: 버림
+        loginwatch.on_text(f"sms:{sid}", ts, body, "문자")
         p = parse_payment(body)
         if p and _record(f"sms:{sid}", ts, p, "문자"):
             n += 1
@@ -280,6 +281,10 @@ def backfill_mms(upto: int) -> None:
 # ── 금융 앱 알림 ─────────────────────────────────────────────────
 KAKAO_FIN = re.compile(r"^(?:[A-Za-z가-힣]{0,6})(카드|은행|뱅크|페이|Pay|증권|캐피탈|저축은행)\b|토스|카카오페이|네이버페이|삼성페이|"
                        r"신한|국민|KB|우리|하나|농협|NH|현대카드|삼성카드|롯데카드|BC|비씨|IBK|기업은행|케이뱅크|카카오뱅크", re.I)
+# 로그인 경고를 앱 알림으로 보내는 곳 (그 밖의 앱 알림은 보지 않음)
+LOGIN_PKGS = re.compile(r"^com\.google\.android\.gms$|^com\.nhn\.android\.(search|naveraccount)|^com\.github\.android$|^com\.microsoft\.|"
+                        r"^com\.discord$|^com\.instagram\.android$|^com\.facebook\.katana$|^viva\.republica\.toss$|^com\.valvesoftware\.")
+LOGIN_CH = re.compile(r"^(카카오계정|카카오|네이버|네이버 ?알림|토스|쿠팡)$")
 NREC = re.compile(r"NotificationRecord\(0x[0-9a-f]+: pkg=(\S+)")
 
 
@@ -294,6 +299,11 @@ def poll_notifications(d: dict) -> int:
         pkg = cur.get("pkg", "")
         if not pkg or "messaging" in pkg:
             return
+        if LOGIN_PKGS.search(pkg) or pkg == "com.kakao.talk" and LOGIN_CH.search(cur.get("title") or ""):
+            t = " ".join(x for x in (cur.get("title"), cur.get("bigText") or cur.get("text")) if x)
+            if t and not OTP.search(t):
+                k = hashlib.sha1(f"{pkg}|{cur.get('when')}|{t}".encode()).hexdigest()[:16]
+                loginwatch.on_text(f"noti:{k}", cur.get("when") or time.time(), t, "휴대폰 알림", trusted_app=True)
         if pkg == "com.kakao.talk":  # 카카오 알림톡: 카드·은행·페이 채널만 (개인 대화는 보지 않음)
             if not KAKAO_FIN.search(cur.get("title") or ""):
                 return

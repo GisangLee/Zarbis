@@ -101,6 +101,10 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     notify.push = telegram.send
     from . import mailbrain
     mailbrain.register()  # 메일 분류·요약, 결제 가계부
+    from . import dockerwatch, loginwatch, subs
+    subs.register()         # 구독료 인상·무료 체험 종료
+    loginwatch.register()   # 낯선 로그인·비밀번호 변경
+    dockerwatch.register_tools()
     from . import selfcheck
     selfcheck.register_tools()  # 자가 점검
     from . import calguard
@@ -294,6 +298,8 @@ async def widgets() -> None:
     cal_task = None
     last_scan = 0.0
     scan_task = None
+    last_docker = 0.0
+    docker_task = None
     last_doc = time.time() - 540  # 켜지고 1분 뒤 이어서 색인, 이후 10분마다 시각 확인 (03시)
     doc_started = False
     brief_task: asyncio.Task | None = None
@@ -415,6 +421,10 @@ async def widgets() -> None:
                 from . import docindex
                 asyncio.create_task(asyncio.to_thread(docindex.tick, not doc_started))
                 doc_started = True
+            if now - last_docker >= 60 and (docker_task is None or docker_task.done()):  # Docker 감시 (켜져 있을 때만)
+                last_docker = now
+                from . import dockerwatch
+                docker_task = asyncio.create_task(asyncio.to_thread(dockerwatch.tick))
             if now - last_call_check >= 60:  # 일정 N분 전 전화: 1분마다 확인
                 last_call_check = now
                 asyncio.create_task(asyncio.to_thread(phone.event_reminder_tick))

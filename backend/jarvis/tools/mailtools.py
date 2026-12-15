@@ -21,7 +21,16 @@ def spending(period: str = "month", merchant: str = "") -> dict:
 
 
 @mcp.tool()
-def subscriptions_list() -> list[dict]:
-    """Recurring payments detected from payment mails (same merchant, similar amount, different months).
-    Use for "구독 뭐 하고 있어?", "매달 나가는 돈"."""
+def subscriptions_list() -> dict:
+    """Recurring payments: subscriptions (구독), fixed bills (고정 요금: 통신·보험) and likely repeat purchases, with monthly
+    totals, next expected date, price increases, failed renewals and where to cancel. Use for "구독료 한 달에 얼마야?",
+    "매달 나가는 돈", "해지할 만한 거 있어?". Report 구독 and 고정 요금 separately."""
     return mailbrain.subscriptions()
+
+
+@mcp.tool()
+def login_alerts(days: int = 30) -> list[dict] | str:
+    """New-device logins, blocked logins and password/security changes on the owner's accounts, found in mail and phone
+    messages. sender_verified=false means possible phishing. Use for "내 계정에 이상한 로그인 있었어?"."""
+    from .. import loginwatch
+    return loginwatch.recent(max(1, min(days, 365))) or f"최근 {days}일 동안 로그인 경고가 없어요."

@@ -152,6 +152,9 @@ def on_mail(mail: dict) -> None:
         _append(DATA_DIR / "parcels_found.jsonl", {"id": mail["id"], "ts": mail["date_ts"], **c["shipping"],
                                                    "from": _sender(mail["from"]), "subject": mail["subject"][:80]})
     fresh = time.time() - mail["date_ts"] < ALERT_WINDOW_S
+    from . import loginwatch
+    if loginwatch.is_login_mail(mail):
+        return  # 로그인·비밀번호 안내는 loginwatch 가 따로 알린다
     if fresh and (c["important"] or (c["payment"] and c["payment"]["status"] == "실패")):
         _pending_alerts.append({**row, "payment": c["payment"]})
 
@@ -273,13 +276,46 @@ def canon(m: str) -> str:
     return x or m
 
 
+RECEIPT = re.compile(r"영수증|receipt", re.I)
+
+
+def clean_rows() -> list[dict]:
+    """가계부에서 같은 결제가 두 번 적힌 것을 합친다 (파일은 그대로 두고 읽을 때만).
+    - 메일과 문자로 각각 온 같은 결제: 금액·상태가 같고 10분 안, 출처가 다름
+    - 요금 청구서 안내 + 실제 카드 결제: 통신·보험처럼 매달 내는 곳은 같은 금액이 7일 안에 두 번이면 한 번"""
+    from .subs import BILL
+    out: list[dict] = []
+    for r in sorted(_rows(LEDGER), key=lambda r: r["ts"]):
+        if r["status"] == "예정" and RECEIPT.search(r.get("subject", "")):
+            r["status"] = "승인"  # 영수증인데 '예정'으로 잘못 읽은 것
+        m, src, dup = canon(r["merchant"]), r.get("source", "메일"), None
+        for o in reversed(out):
+            gap = r["ts"] - o["ts"]
+            if gap > 7 * 86400:
+                break
+            if o["amount"] != r["amount"] or o["status"] != r["status"] or not r["amount"]:
+                continue
+            same = canon(o["merchant"]) == m
+            if (gap < 600 and src != o.get("source", "메일")) or (same and BILL.search(m)):
+                dup = o
+                break
+        if dup is None:
+            out.append(r)
+        elif BILL.search(m):  # 나중 것이 실제 결제
+            out.remove(dup)
+            out.append(r)
+        elif canon(dup["merchant"]).startswith("(") and not m.startswith("("):
+            dup["merchant"] = r["merchant"]
+    return out
+
+
 def spending(period: str = "month", merchant: str = "") -> dict:
     start, label = _period(period)
     end = time.time()
     if label == "지난달":
         end = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
     merchant = canon(merchant) if merchant else ""
-    rows = [r for r in _rows(LEDGER) if start <= r["ts"] < end and (not merchant or merchant.lower() in (r["merchant"] + canon(r["merchant"])).lower())]
+    rows = [r for r in clean_rows() if start <= r["ts"] < end and (not merchant or merchant.lower() in (r["merchant"] + canon(r["merchant"])).lower())]
     by = defaultdict(int)
     total = 0
     for r in rows:
@@ -298,21 +334,9 @@ def spending(period: str = "month", merchant: str = "") -> dict:
             "note": "메일·휴대폰 카드 문자·금융 앱 알림으로 온 결제를 합친 것 (현금·알림 없는 결제는 빠짐). 이체는 합계에서 뺌"}
 
 
-def subscriptions() -> list[dict]:
-    """서로 다른 달에 같은 곳·비슷한 금액이 2번 이상 → 정기 결제로 본다."""
-    by = defaultdict(list)
-    for r in _rows(LEDGER):
-        if r["status"] == "승인" and r["amount"] > 0:
-            by[canon(r["merchant"])].append(r)
-    subs = []
-    for m, rs in by.items():
-        months = {datetime.fromtimestamp(r["ts"]).strftime("%Y-%m") for r in rs}
-        amts = sorted(r["amount"] for r in rs)
-        if len(months) >= 2 and amts[-1] <= amts[0] * 1.3:
-            last = max(rs, key=lambda r: r["ts"])
-            subs.append({"merchant": m, "amount": last["amount"], "months": len(months),
-                         "last": datetime.fromtimestamp(last["ts"]).strftime("%Y-%m-%d")})
-    return sorted(subs, key=lambda s: -s["amount"])
+def subscriptions() -> dict:
+    from . import subs
+    return subs.summary()
 
 
 def digest(hours: int = 24, only_important: bool = True) -> dict:
