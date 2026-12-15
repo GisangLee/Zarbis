@@ -1,0 +1,129 @@
+# ============================================================
+# 공개 저장소용: 키·토큰·개인 데이터가 절대 올라가지 않게 한다.
+# 이름 뒤 * 는 iCloud/Finder 가 만드는 사본(".env 2", "secrets 3")까지 막기 위한 것.
+# ============================================================
+
+# ── 환경 변수·키 ─────────────────────────────────────────────
+.env*
+*.env
+.envrc*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.crt
+*.der
+*.jks
+*.keystore
+*.kdbx
+*.gpg
+*.asc
+*.mobileprovision
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.netrc*
+.npmrc*
+.pypirc*
+.ssh/
+.aws/
+.gcloud/
+
+# ── 로그인 토큰·자격증명 ─────────────────────────────────────
+secrets*/
+.secrets*/
+credentials*
+*credentials*.json
+client_secret*.json
+service-account*.json
+service_account*.json
+*token*.json
+*_token
+oauth*.json
+.cache*
+mcp_config*.json
+.mcp.json
+
+# ── 개인 데이터 (기억·목소리·가계부·메일·문서 색인·통화·보안 기록) ──
+/backend/data*/
+voiceprint*
+*.db
+*.db-*
+*.sqlite*
+*.jsonl
+*.log
+*.pid
+*.pcap*
+*.har
+*.dump
+*.sql
+*.bak*
+*.backup*
+
+# ── 개인 메모 (집·회사 주소, 기기 IP 등이 들어 있음) ─────────
+/알아둘것*
+*.local.md
+
+# ── 녹음 (안내음은 예외) ─────────────────────────────────────
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.oga
+*.flac
+*.webm
+!/assets/**/*.wav
+
+# ── 모델 파일 ────────────────────────────────────────────────
+*.onnx
+*.gguf
+*.safetensors
+*.bin
+
+# ── AI 도구·편집기의 로컬 설정 (권한·대화 기록) ──────────────
+.claude/
+.cursor/
+.gemini/
+.agent/
+.vscode/
+.idea/
+*.swp
+*~
+
+# ── Python ───────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv*/
+venv*/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.coverage*
+wheels/
+
+# ── Node / Next.js ───────────────────────────────────────────
+node_modules*/
+.next*/
+out/
+build/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+npm-debug.log*
+yarn-*.log*
+.pnpm-debug.log*
+
+# ── macOS / Windows ──────────────────────────────────────────
+.DS_Store
+._*
+.AppleDouble
+Thumbs.db
+desktop.ini
+*.icloud
