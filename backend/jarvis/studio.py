@@ -1245,6 +1245,19 @@ def register_tools() -> None:
         return confirm.propose(what, lambda: deploy(s["id"], target, b))
 
     @mcp.tool()
+    def project_apply_files(undo: bool = False, project: str = "") -> str:
+        """Only for an existing folder that is not a git repository: write the tested result into the original files after the dev stage, or undo=true to
+        restore them. Needs confirmation."""
+        s = pick(project)
+        job = dw.load(s["id"]) if s else {}
+        if not s or s["kind"] != "existing" or job.get("git") or s["stage"] not in ("dev", "prod") or s["status"] == "running" or not job.get("changed"):
+            return "git 저장소가 아닌 기존 폴더를 고치고 개발 배포까지 마쳤을 때만 쓸 수 있어요."
+        if bool(job.get("applied")) != undo:
+            return "되돌릴 것이 없어요." if undo else "이미 원본에 넣었어요."
+        return confirm.propose(f"{title(s)} ({dw._short(job['source'])}): 원본 파일 {len(job['changed'])}개를 {'작업 전으로 되돌리기' if undo else '바꾸기'}",
+                               lambda: dw._do(s["id"], "undo" if undo else "files"))
+
+    @mcp.tool()
     def project_rollback(project: str = "") -> str:
         """Undo the last deployment ("배포 되돌려"). Needs confirmation."""
         s = pick(project)
