@@ -67,24 +67,47 @@ def enabled(c: sqlite3.Connection) -> bool:
     return not r or r[0] != "0"
 
 
-def record(via: str, question: str, answer: str, tools: list[str]) -> None:
-    """대화 한 번을 남긴다. 시험 호출은 남기지 않고, 실패해도 대화를 막지 않는다."""
+def record(via: str, question: str, answer: str, tools: list[str]) -> int:
+    """대화 한 번을 남기고 번호를 돌려준다 (안 남겼으면 0). 시험 호출은 남기지 않고, 실패해도 대화를 막지 않는다."""
     if via not in VIA or not answer.strip():
-        return
+        return 0
     try:
         c = connect()
         try:
             names = [t.split("__")[-1] for t in tools]
             if not enabled(c) or "diary_settings" in names or "diary_delete" in names:
-                return
+                return 0
             now = time.time()
             with c:
-                c.execute("insert into turns(ts, day, via, q, a, tools) values(?,?,?,?,?,?)",
-                          (now, day_of(now), via, clean(PREFIX.sub("", question))[:2000], clean(answer)[:4000], ",".join(dict.fromkeys(names))))
+                i = c.execute("insert into turns(ts, day, via, q, a, tools) values(?,?,?,?,?,?)",
+                              (now, day_of(now), via, clean(PREFIX.sub("", question))[:2000], clean(answer)[:4000], ",".join(dict.fromkeys(names)))).lastrowid
         finally:
             c.close()
+        threading.Thread(target=fill, daemon=True).start()  # 다음에 바로 떠올릴 수 있게 벡터를 미리
+        return i
     except Exception as e:
         log.warning("diary record failed: %s", str(e)[:150])
+        return 0
+
+
+def fill() -> None:
+    c = connect()
+    try:
+        _vectors(c)
+    except Exception as e:
+        log.info("diary vectors later: %s", str(e)[:100])
+    finally:
+        c.close()
+
+
+def amend(turn: int, fix: str) -> None:
+    """틀린 답으로 밝혀지면 기록에도 정정을 붙인다 (틀린 답이 기억으로 굳지 않게)."""
+    c = connect()
+    try:
+        with c:
+            c.execute("update turns set a=a||?, v=null where id=?", (f" (나중에 정정함: {clean(fix)[:300]})", turn))
+    finally:
+        c.close()
 
 
 # ── 하루 요약 (로컬 AI) ─────────────────────────────────────────

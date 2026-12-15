@@ -114,7 +114,7 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     filescan.register_tools()  # 다운로드 파일 백신 검사
     from . import docindex
     docindex.register_tools()  # 개인 자료 검색
-    from . import devwork, diary, manuals, market, studio, study
+    from . import brain, devwork, diary, manuals, market, studio, study, verify
     devwork.register_tools()  # 개발 작업 맡기기
     studio.register_tools()  # 프로젝트 공정 (기획~운영 배포)
     threading.Thread(target=lambda: (devwork.startup(), studio.startup()), daemon=True).start()
@@ -122,6 +122,7 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     manuals.register_tools()  # 가전 설명서
     diary.register_tools()  # 대화 일기
     study.register_tools()  # 자료 요약·퀴즈
+    verify.register_tools()  # 답변 정확도
     fastpath.sleep_hook = routines.sleep_mode
     usage.notify_hooks[:] = [lambda t: emit("notice", text=t), telegram.notify]
     speaker = SpeakerVerifier()
@@ -134,6 +135,15 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
     session_id: str | None = None
     last_talk = 0.0
     in_conversation = False  # 대답 후 웨이크워드 없이 계속 듣는 중
+
+    def correct(timeout: float) -> None:
+        """검증에서 틀린 것이 나왔으면 정정해 말한다."""
+        fix = verify.wait(session_id, timeout)
+        if fix:
+            emit("status", status="speaking")
+            emit("answer", text=fix)
+            tts.speak(fix, on_sentence=subtitle)
+            emit("subtitle", index=-1, text="")
 
     with Mic() as mic:
         while not stop.is_set():
@@ -159,12 +169,15 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
                     # 화면 창을 닫아 둔 상태에서 불렀으면 화면을 다시 띄운다 (대답은 그대로 진행)
                     threading.Thread(target=open_hud, daemon=True).start()
                 emit("status", status="responding", score=score)
+                brain.warm()  # 기억 검색 준비
                 tts.say_yes_sir()
                 mic.flush()  # "Yes Sir" 소리가 녹음되지 않도록
                 emit("status", status="recording")
                 audio = mic.record_utterance()
 
             if audio is None:
+                if in_conversation:
+                    correct(8)  # 늦게 끝난 검증: 대화가 조용해졌을 때 말한다
                 in_conversation = False
                 continue
 
@@ -228,6 +241,8 @@ def run_pipeline(loop: asyncio.AbstractEventLoop, stop: threading.Event) -> None
             log.info("answer: %r", answer)
             if answer:
                 emit("answer", text=answer)
+            if answer:
+                correct(1.5)  # 읽는 동안 검증이 끝났으면 바로 정정
             emit("subtitle", index=-1, text="")  # 자막 지우기
             mic.flush()  # 말하는 동안 쌓인 소리(자기 목소리)는 버린다
             in_conversation = True
@@ -440,6 +455,8 @@ async def widgets() -> None:
                 last_diary = now
                 from . import diary
                 asyncio.create_task(asyncio.to_thread(diary.tick))
+                from . import brain
+                asyncio.create_task(asyncio.to_thread(brain.tick))  # 새 대화에서 주인에 대한 사실을 배운다
             if now - last_studio >= 60 and (studio_task is None or studio_task.done()):  # 프로젝트 공정 이어 가기
                 last_studio = now
                 from . import studio

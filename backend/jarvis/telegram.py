@@ -143,7 +143,7 @@ def _answer(text: str) -> str:
     question = ("[텔레그램 메시지: 주인이 밖에서 휴대폰으로 보냄. 답은 글로 읽힘. 주인은 자비스 화면 앞에 없을 수 있음]\n"
                 + text)
     try:
-        answer, sid = claude_cli.ask(question, session_id=sid, via="telegram")
+        answer, sid = claude_cli.ask(question, session_id=sid, via="telegram", late=send)
     except claude_cli.ClaudeLimited as e:
         return fastpath.limited_reply(usage._when(e.until) if e.until else "잠시 뒤")
     except claude_cli.ClaudeError as e:

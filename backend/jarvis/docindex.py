@@ -263,9 +263,9 @@ def _evict_quiet(path: str) -> bool:
         return not os.path.exists(path)
 
 
-def embed(texts: list[str], keep: str = "10m") -> list[bytes]:
+def embed(texts: list[str], keep: str = "10m", timeout: float = 180) -> list[bytes]:
     import numpy as np
-    r = httpx.post(f"{OLLAMA}/api/embed", timeout=180, json={"model": MODEL, "input": texts, "keep_alive": keep, "truncate": True})
+    r = httpx.post(f"{OLLAMA}/api/embed", timeout=timeout, json={"model": MODEL, "input": texts, "keep_alive": keep, "truncate": True})
     r.raise_for_status()
     v = np.asarray(r.json()["embeddings"], dtype=np.float32)
     v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
@@ -286,6 +286,12 @@ def _embed_loop(reading_done: threading.Event) -> None:
         if _on_battery():
             time.sleep(60)
             continue
+        try:
+            if time.time() - (DATA_DIR / "docindex.pause").stat().st_mtime < 60:  # 대화 중에는 모델을 양보한다
+                time.sleep(5)
+                continue
+        except OSError:
+            pass
         try:
             vs = embed([f"{os.path.basename(p)}\n{t}" for _, p, t in rows])
             with c:
@@ -479,19 +485,22 @@ def _short(path: str) -> str:
     return unicodedata.normalize("NFC", path).replace(str(HOME), "~", 1)
 
 
-def search(query: str, kind: str = "", folder: str = "", limit: int = 6) -> list[dict]:
+def search(query: str, kind: str = "", folder: str = "", limit: int = 10) -> list[dict]:
+    """낱말 검색과 뜻 검색을 섞는다. 비중·개수는 실제 문서 50문제로 재서 정했다 (뜻 1 : 낱말 0.3, 상위 10개)."""
+    from .brain import terms as words
     c = connect()
     try:
-        terms = [t for t in re.split(r"[\s,.?!\"'()]+", unicodedata.normalize("NFC", query)) if len(t) >= 2][:10]
+        query = unicodedata.normalize("NFC", query)
+        terms = words(query) or [t for t in re.split(r"[\s,.?!\"'()]+", query) if len(t) >= 2][:10]
         score: dict[int, float] = {}
         lists = [_keyword(c, terms, 60)]
         try:
             lists.append(_semantic(c, query, 60))
         except Exception as e:
             log.warning("semantic search unavailable: %s", str(e)[:120])
-        for ids in lists:
+        for ids, w in zip(lists, (0.3 if len(lists) > 1 and lists[1] else 1, 1)):
             for rank, i in enumerate(ids):
-                score[i] = score.get(i, 0) + 1 / (30 + rank)
+                score[i] = score.get(i, 0) + w / (10 + rank)
         out, per, seen = [], {}, {}
         rows = {r[0]: r for r in c.execute(
             f"select c.id, c.loc, c.text, f.path, f.mtime, f.ext from chunks c join files f on f.id=c.file_id "
@@ -506,7 +515,7 @@ def search(query: str, kind: str = "", folder: str = "", limit: int = 6) -> list
             if same in seen:  # 같은 파일의 사본
                 seen[same]["copies"] = seen[same].get("copies", 0) + 1
                 continue
-            if not ok(path, ext) or per.get(path, 0) >= 2:
+            if not ok(path, ext) or per.get(path, 0) >= 3:
                 continue
             per[path] = per.get(path, 0) + 1
             out.append({"file": os.path.basename(_short(path)), "path": _short(path), "where": loc,

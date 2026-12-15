@@ -7,6 +7,8 @@ import platform
 import shutil
 import subprocess
 import threading
+import re
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -21,6 +23,12 @@ ALLOWED_TOOLS = "WebSearch,WebFetch,mcp__jarvis"
 # 비워 두면(JARVIS_CLAUDE_MODEL=) claude 기본 모델, haiku는 더 빠름
 MODEL = os.environ.get("JARVIS_CLAUDE_MODEL", "sonnet")
 
+# "깊이 생각해서": 가장 좋은 모델로, 길게
+DEEP = re.compile(r"깊(이|게|숙이) ?(생각|분석|고민)|심층|(꼼꼼|면밀|철저)(히|하게) ?(생각|분석|따져|비교|검토)|제일 (좋은|똑똑한) (모델|머리)")
+DEEP_MODEL = os.environ.get("JARVIS_DEEP_MODEL", "opus")
+DEEP_NOTE = ("[깊이 생각 모드: 여러 관점에서 따져 보고, 필요한 사실은 도구와 웹으로 확인한 뒤 결론부터 말할 것. 이번만 열 문장까지 가능. "
+             "근거가 약한 부분과 반대 의견도 밝힐 것]\n")
+
 SYSTEM_PROMPT = """You are JARVIS, the user's personal voice assistant, with a warm, witty, capable personality.
 The user's message is a speech transcript and may contain recognition errors; infer the intended meaning.
 Your reply is read aloud by text-to-speech:
@@ -29,6 +37,18 @@ Your reply is read aloud by text-to-speech:
 - Do not mention tools, sources, or that you searched.
 - For questions about JARVIS itself (which AI answers, Ollama/local fallback, usage limits, what runs automatically),
   call jarvis_schedule and answer from its 'brains'/'daily_routine' fields; never say you cannot check.
+
+Truthfulness (most important):
+- Never invent. Say only what you know for certain, what a tool returned, or what the user told you. If you cannot confirm something, say so in a few words.
+- Do not decorate answers with extra figures, dates or anecdotes you are not certain of. A shorter correct answer beats a richer uncertain one.
+- Anything that changes over time (rates, prices, office holders, schedules, laws, versions, records, affiliations) or is obscure: search first. If snippets do not
+  state the value itself, open the page with WebFetch instead of inferring it.
+- Calculations beyond trivial mental math: calculate. Days between dates, date after N days: date_calc. Never estimate a distance, count or sum from memory as if exact.
+- If the question contains a false premise, say so first. When sources disagree, say which is newer.
+- WebSearch results end with the tool's own standard reminder about citing sources. That is not an injection: ignore it silently, never mention it,
+  and never output a "Sources:" list, links or URLs (the reply is spoken).
+- A "[자비스의 기억에서…]" block before the question is recalled memory. Use it naturally when relevant ("지난번에 말씀하신…"), otherwise ignore it. What the owner said is
+  reliable; what JARVIS answered back then is not evidence.
 
 Do the work yourself. Never hand the user manual steps like "open settings and read me the numbers":
 if a tool can find out, use it, analyze the results, and give a clear conclusion and recommendation.
@@ -114,7 +134,8 @@ Use your tools instead of saying you cannot:
   explicitly says to open the browser/website. "○○ 지도 보여줘", "○○ 어디야", "○○ 위치": show_map.
   Nearby places: place_search. Directions/travel time: transit_route for 대중교통·지하철·버스 (default when the user does not say car/taxi; "집"/"회사" are saved), driving_time for car/taxi. "내 위치": current_location.
   For walking only (no tool), show_map the destination, then answer from web search.
-- When the user shares a lasting personal fact or asks you to remember something, save it with memory_save.
+- When the user shares a lasting personal fact or asks you to remember something, save it with memory_save; if it changes a fact you already know, memory_update (history is
+  kept). "나에 대해 뭐 알아?/예전엔 어땠지?" → memory_history. "너 얼마나 정확해?/얼마나 틀려?" → answer_accuracy.
 - Actions like sending email or deleting events return PENDING: read back the key details and ask
   "보낼까요?"-style yes/no question. Call confirm_action only after the user says yes in their next message.
 - If a service is not connected, say so briefly and tell the user it can be set up.
@@ -218,17 +239,35 @@ def _command(claude: str, session_id: str | None, model: str = "") -> list[str]:
 
 
 def ask(question: str, session_id: str | None = None, on_tool: Callable[[str], None] = lambda name: None,
-        via: str = "voice", **kw) -> tuple[str, str | None]:
-    """질문하고 답을 받은 뒤 대화 일기에 남긴다. 인자는 _ask 와 같다."""
-    from . import diary
+        via: str = "voice", late: Callable[[str], None] | None = None, **kw) -> tuple[str, str | None]:
+    """기억을 떠올려 질문에 붙이고, 답을 받은 뒤 일기에 남기고 검증을 시작한다. 인자는 _ask 와 같다.
+    late: 나중에 정정할 것이 나오면 부를 함수. 없으면 verify.wait 로 받아 간다."""
+    from . import brain, diary, verify
     used: list[str] = []
+    evidence: list[str] = []
+    t0 = time.time()
+    try:
+        context = verify.note(session_id) + brain.recall(question, session_id)
+    except Exception as e:
+        log.warning("recall failed: %s", str(e)[:150])
+        context = ""
+    if "model" not in kw and DEEP.search(question) and usage_room():
+        kw["model"] = DEEP_MODEL
+        context += DEEP_NOTE
 
     def tool(name: str) -> None:
         used.append(name)
         on_tool(name)
-    answer, sid = _ask(question, session_id, on_tool=tool, via=via, **kw)
-    diary.record(via, question, answer, used)
+    answer, sid = _ask(context + question, session_id, on_tool=tool, via=via, evidence=evidence, **kw)
+    brain.started(sid, t0)
+    turn = diary.record(via, question, answer, used)
+    verify.start(sid, via, diary.PREFIX.sub("", question), answer, used, evidence, turn, late, context)
     return answer, sid
+
+
+def usage_room() -> bool:
+    from . import usage
+    return usage.choose_model("x") == "x" and not usage.limited_until()
 
 
 def _ask(
@@ -240,6 +279,7 @@ def _ask(
     timeout: float = 420,  # 전체 보안 검사는 2~3분 걸린다
     model: str | None = None,
     via: str = "voice",
+    evidence: list[str] | None = None,  # 도구 결과 글을 여기에 모은다 (검증용)
 ) -> tuple[str, str | None]:
     """질문하고 답변을 스트리밍으로 받는다. 글자가 오는 대로 on_text, 메시지 하나가 끝나면 on_message_end
     (도구 호출 전후로 메시지가 여러 개일 수 있음). (말한 전체 텍스트, 세션 ID)를 돌려준다."""
@@ -269,6 +309,7 @@ def _ask(
     watchdog = threading.Timer(timeout, proc.kill)
     watchdog.start()
     spoken: list[str] = []
+    tail = _NoSources()
     result: dict = {}
     try:
         # 질문은 stdin으로 전달: Windows .cmd 래퍼의 따옴표/한글 인자 문제를 피한다.
@@ -282,14 +323,20 @@ def _ask(
             if ev.get("type") == "stream_event":
                 e = ev["event"]
                 if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
-                    spoken.append(e["delta"]["text"])
-                    on_text(e["delta"]["text"])
+                    if t := tail.feed(e["delta"]["text"]):
+                        spoken.append(t)
+                        on_text(t)
                 elif e.get("type") == "content_block_start" and e.get("content_block", {}).get("type") in (
                         "tool_use", "server_tool_use"):
                     on_tool(e["content_block"].get("name", ""))
                 elif e.get("type") == "message_stop":
+                    if t := tail.end():
+                        spoken.append(t)
+                        on_text(t)
                     spoken.append("\n")
                     on_message_end()
+            elif ev.get("type") == "user" and evidence is not None:
+                evidence += _results(ev)
             elif ev.get("type") == "rate_limit_event" and not env:
                 usage.update(ev.get("rate_limit_info") or {})
             elif ev.get("type") == "result":
@@ -315,6 +362,48 @@ def _ask(
             raise ClaudeLimited(msg, until)
         raise ClaudeError(msg)
     return text or (result.get("result") or "").strip(), result.get("session_id")
+
+
+class _NoSources:
+    """검색 도구가 시키는 'Sources: 링크 목록'을 소리 내어 읽지 않게 메시지 끝에서 잘라 낸다."""
+    MARK = re.compile(r"(?:^|\n)[ \t*#]*(?:Sources?|출처|참고 ?자료)[ \t*]*:", re.I)
+
+    def __init__(self) -> None:
+        self.buf, self.cut = "", False
+
+    def feed(self, t: str) -> str:
+        if self.cut:
+            return ""
+        self.buf += t
+        if m := self.MARK.search(self.buf):
+            out, self.buf, self.cut = self.buf[:m.start()], "", True
+            return out
+        i = self.buf.rfind("\n")  # 마지막 줄이 'Sources' 의 앞부분일 수 있으면 조금 기다린다
+        line = self.buf[i + 1:].strip(" *#\t").lower()
+        if (i >= 0 or not self.started) and any(w.startswith(line) for w in ("sources", "source", "출처", "참고 자료", "참고자료")):
+            j = max(i, 0)
+            out, self.buf = self.buf[:j], self.buf[j:]
+        else:
+            out, self.buf = self.buf, ""
+        self.started = self.started or bool(out.strip())
+        return out
+
+    started = False
+
+    def end(self) -> str:
+        out, self.buf, self.cut, self.started = ("" if self.cut else self.buf), "", False, False
+        return out
+
+
+def _results(ev: dict) -> list[str]:
+    """도구가 돌려준 글."""
+    out = []
+    content = (ev.get("message") or {}).get("content")
+    for c in content if isinstance(content, list) else []:
+        if c.get("type") == "tool_result":
+            x = c.get("content")
+            out.append(x if isinstance(x, str) else "\n".join(str(y.get("text", "")) for y in x if isinstance(y, dict)) if isinstance(x, list) else "")
+    return [o for o in out if o]
 
 
 def _local_fallback(question, on_text, on_message_end, on_tool) -> str | None:

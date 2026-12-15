@@ -13,4 +13,4 @@ mcp = MCPServer(
     ),
 )
 
-from . import android, audit, mailtools, confirm, deepwatch, disk, docker, files, google, korea, memory, netguard, home, notes, pdf, phone, report, router, schedule, spotify, system  # noqa: E402,F401  (도구 등록)
+from . import android, audit, calc, mailtools, confirm, deepwatch, disk, docker, files, google, korea, memory, netguard, home, notes, pdf, phone, report, router, schedule, spotify, system  # noqa: E402,F401  (도구 등록)

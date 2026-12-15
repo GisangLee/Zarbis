@@ -54,7 +54,7 @@ def _wav_b64(text: str) -> str:
 
 
 def _answer(text: str, on_tool: Callable[[str], None]) -> str:
-    from . import claude_cli, events, fastpath, usage
+    from . import claude_cli, events, fastpath, telegram, usage
     events.next_turn()  # "응/아니" 확인은 다음 요청에서만
     quick = fastpath.handle(text)
     if quick:
@@ -62,7 +62,7 @@ def _answer(text: str, on_tool: Callable[[str], None]) -> str:
     sid = _session["id"] if time.time() - _session["ts"] < SESSION_IDLE_S else None
     question = "[휴대폰 웹앱에서 말함: 답은 휴대폰에서 자비스 목소리로 재생됨]\n" + text
     try:
-        answer, sid = claude_cli.ask(question, session_id=sid, via="phone", on_tool=on_tool)
+        answer, sid = claude_cli.ask(question, session_id=sid, via="phone", on_tool=on_tool, late=telegram.send)
     except claude_cli.ClaudeLimited as e:
         return fastpath.limited_reply(usage._when(e.until) if e.until else "잠시 뒤")
     except claude_cli.ClaudeError as e:
