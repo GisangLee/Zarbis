@@ -467,10 +467,25 @@ def _run(jid: str, instruction: str, first: bool) -> None:
     _report(j)
 
 
+def _spoken(text: str, limit: int = 320) -> str:
+    """보고를 소리 내어 읽기 좋게: 서식 기호를 빼고 문장 단위로 줄인다 (전체는 dev_status 로)."""
+    t = re.sub(r"```.*?```", " ", text, flags=re.S)
+    t = re.sub(r"(?m)^\s*(#+|[-*•]|\d+\.)\s+", "", t)
+    t = re.sub(r"\s+", " ", re.sub(r"[*`|]+", "", t)).strip()
+    if len(t) <= limit:
+        return t
+    out = ""
+    for x in re.split(r"(?<=[.!?])\s+(?=\D)", t):
+        if len(out) + len(x) > limit:
+            break
+        out += x + " "
+    return (out.strip() or t[:limit] + "…") + " 더 자세한 내용은 물어봐 주세요."
+
+
 def _report(j: dict) -> None:
     from . import notify
     n = len(j.get("changed", []))
-    s = f"'{j['project']}' 작업이 " + {"done": "끝났어요. ", "stopped": "멈췄어요. ", "failed": "실패했어요. "}.get(j["status"], "바뀌었어요. ") + j["summary"]
+    s = f"'{j['project']}' 작업이 " + {"done": "끝났어요. ", "stopped": "멈췄어요. ", "failed": "실패했어요. "}.get(j["status"], "바뀌었어요. ") + _spoken(j["summary"])
     if n:
         s += f" 바뀐 파일은 {n}개이고, 원본은 아직 그대로예요."
         if j["status"] == "done":
