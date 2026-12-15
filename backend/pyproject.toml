@@ -1,0 +1,28 @@
+[project]
+name = "jarvis-backend"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.11"
+dependencies = [
+    "edge-tts>=7.4.2",
+    "fastapi>=0.168.0",
+    "faster-whisper>=1.2.1",
+    "google-api-python-client>=2.204.1",
+    "google-auth-oauthlib>=1.5.0",
+    "httpx>=0.29.0",
+    "markdown>=3.11.4",
+    "mcp>=2.3.0",
+    "numpy>=2.4.6",
+    "olefile>=0.47",
+    "onnxruntime>=1.32.0",
+    "openwakeword>=0.6.0",
+    "psutil>=7.2.2",
+    "pycaw>=20260927 ; sys_platform == 'win32'",
+    "pymupdf>=2.2",
+    "pypdf>=7.3.1",
+    "python-dotenv>=1.2.4",
+    "sherpa-onnx>=2.0.4",
+    "sounddevice>=0.5.6",
+    "spotipy>=2.26.0",
+    "uvicorn[standard]>=0.56.0",
+]

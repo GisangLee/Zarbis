@@ -124,3 +124,8 @@ run.bat           # Windows (더블클릭) 또는 PowerShell에서 .\run.ps1
 - "내 폰 등록해줘"(휴대폰 Wi-Fi IP 필요)로 등록하면 휴대폰이 집 와이파이에 있는지로 귀가·외출을 판단합니다.
 - 외출: 음악 정지, 화면 끄기, 관리자 감시 자동 시작, 감시 주기 1분, 위험 경보 시 전화. 귀가: 인사 + 브리핑.
 - 상태와 설정은 `backend/data/presence.json`. 안드로이드는 해당 Wi-Fi의 MAC 주소 유형을 "휴대전화 MAC"으로 두세요.
+
+## 비밀 관리
+- 키와 토큰은 `backend/.env`, `frontend/.env.local`, `backend/secrets/`에만 둡니다. 예시 파일(`.env.example`)을 복사해서 채우세요. 코드에는 값을 적지 않습니다.
+- 저장소를 받은 뒤 한 번 실행: `git config core.hooksPath .githooks`. 커밋과 푸시 때마다 실제 키·개인정보가 섞였는지 검사해서 막습니다.
+- 직접 검사: `python3 scripts/check_secrets.py --all`
