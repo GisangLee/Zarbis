@@ -19,6 +19,7 @@ dependencies = [
     "psutil>=7.2.2",
     "pycaw>=20260927 ; sys_platform == 'win32'",
     "pymupdf>=2.2",
+    "pyobjc-framework-vision>=13.1 ; sys_platform == 'darwin'",
     "pypdf>=7.3.1",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.4",
